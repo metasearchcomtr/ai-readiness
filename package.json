@@ -1,0 +1,66 @@
+{
+  "name": "@metasearch/ai-readiness",
+  "version": "0.1.0",
+  "description": "Travel AI Search (GEO/AEO) readiness checker CLI and Node.js SDK — 25-signal audit for AI crawlers, Travel JSON-LD, SSR HTML, llms.txt and MCP discovery.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "bin": {
+    "metasearch-ai-readiness": "dist/cli.js",
+    "ai-readiness": "dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/metasearchcomtr/ai-readiness.git"
+  },
+  "homepage": "https://metasearch.com.tr/en/tools/travel-ai-readiness-checker",
+  "bugs": {
+    "url": "https://github.com/metasearchcomtr/ai-readiness/issues"
+  },
+  "keywords": [
+    "geo",
+    "aeo",
+    "ai-search",
+    "llms-txt",
+    "mcp",
+    "json-ld",
+    "travel",
+    "hotel",
+    "metasearch",
+    "seo",
+    "cli"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist .test-dist",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
+    "prepack": "npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
