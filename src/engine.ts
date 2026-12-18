@@ -1,5 +1,7 @@
 export type LocaleText = { tr: string; en: string };
 
+export type AiReadinessVertical = "hotel" | "ota" | "airline" | "travel-tech";
+
 export type AiReadinessCategoryId =
   "ai-access" | "travel-schema" | "ssr-content" | "agent-discovery" | "technical-aeo";
 
@@ -11,6 +13,66 @@ export type AiBotVerdict = {
   role: "search" | "training";
   state: BotAccessState;
 };
+
+export type AiPlatformVerdict = {
+  id: "chatgpt" | "perplexity" | "claude" | "google-ai";
+  name: string;
+  signal: string;
+  state: "accessible" | "verify" | "blocked";
+  detail: LocaleText;
+};
+
+export type DeveloperFixSnippets = {
+  schemaTitle: LocaleText;
+  jsonLd: string;
+  robotsTxt: string;
+  llmsTxt: string;
+  agentPrompt: string;
+};
+
+export const AI_READINESS_VERTICALS: ReadonlyArray<{
+  id: AiReadinessVertical;
+  label: LocaleText;
+  shortLabel: LocaleText;
+  placeholderUrl: LocaleText;
+  expectedSchemas: string[];
+}> = [
+  {
+    id: "hotel",
+    label: { tr: "Otel / Zincir", en: "Hotel / Chain" },
+    shortLabel: { tr: "Otel", en: "Hotel" },
+    placeholderUrl: { tr: "https://oteliniz.com", en: "https://your-hotel.com" },
+    expectedSchemas: ["Hotel", "LodgingBusiness", "Resort", "HotelRoom", "VacationRental"],
+  },
+  {
+    id: "ota",
+    label: { tr: "OTA / Acente", en: "OTA / Agency" },
+    shortLabel: { tr: "OTA", en: "OTA" },
+    placeholderUrl: { tr: "https://acentaniz.com", en: "https://your-ota.com" },
+    expectedSchemas: ["TravelAgency", "Offer", "Product", "TouristTrip", "ItemList"],
+  },
+  {
+    id: "airline",
+    label: { tr: "Havayolu", en: "Airline" },
+    shortLabel: { tr: "Havayolu", en: "Airline" },
+    placeholderUrl: { tr: "https://havayolunuz.com", en: "https://your-airline.com" },
+    expectedSchemas: ["Airline", "Flight", "Trip", "Offer"],
+  },
+  {
+    id: "travel-tech",
+    label: { tr: "Travel-Tech / SaaS", en: "Travel-Tech / SaaS" },
+    shortLabel: { tr: "Travel-Tech", en: "Travel-Tech" },
+    placeholderUrl: { tr: "https://urunumuz.com", en: "https://your-product.com" },
+    expectedSchemas: ["SoftwareApplication", "WebApplication", "Organization", "TechArticle"],
+  },
+];
+
+export function normalizeAiReadinessVertical(value: unknown): AiReadinessVertical {
+  if (value === "hotel" || value === "ota" || value === "airline" || value === "travel-tech") {
+    return value;
+  }
+  return "hotel";
+}
 
 export type AiReadinessCheck = {
   id: string;
@@ -39,14 +101,23 @@ export type AiReadinessReport = {
   finalUrl: string;
   targetHost: string;
   mode: "live" | "html";
+  vertical: AiReadinessVertical;
+  methodologyVersion: "2.0";
   scannedAt: string;
   httpStatus: number | null;
   ttfbMs: number | null;
   redirectCount: number;
   wafBlocked: boolean;
+  truncated?: boolean;
+  /** @deprecated Alias of searchReadinessScore kept for v1.x compatibility; prefer searchReadinessScore. */
   overallScore: number;
+  searchReadinessScore: number;
+  agenticReadinessScore: number;
+  potentialScore: number;
   grade: "A" | "B" | "C" | "D" | "F";
   tier: { tone: "success" | "warning" | "danger"; label: LocaleText };
+  businessImpact: LocaleText;
+  platformAccess: AiPlatformVerdict[];
   wordCount: number;
   detectedSchemas: string[];
   botMatrix: AiBotVerdict[];
@@ -65,9 +136,11 @@ export type AiReadinessArtifacts = {
   url: string;
   finalUrl?: string;
   mode: "live" | "html";
+  vertical?: AiReadinessVertical;
   status?: number | null;
   ttfbMs?: number | null;
   redirectCount?: number;
+  htmlTruncated?: boolean;
   html: string;
   responseHeaders?: Record<string, string>;
   robotsTxt?: {
@@ -162,12 +235,12 @@ const CATEGORY_META: Record<
   "ai-access": {
     label: { tr: "AI Bot ve Tarama Erişimi", en: "AI Bot & Crawl Access" },
     shortLabel: { tr: "AI Erişim", en: "AI Access" },
-    weight: 0.25,
+    weight: 0.3,
   },
   "travel-schema": {
     label: { tr: "Seyahat Şeması ve Varlıklar", en: "Travel Schema & Entities" },
     shortLabel: { tr: "Şema", en: "Schema" },
-    weight: 0.25,
+    weight: 0.3,
   },
   "ssr-content": {
     label: { tr: "SSR ve İçerik Okunabilirliği", en: "SSR & Content Readability" },
@@ -175,15 +248,53 @@ const CATEGORY_META: Record<
     weight: 0.2,
   },
   "agent-discovery": {
-    label: { tr: "AI ve Agent Keşif Yüzeyi", en: "AI & Agent Discovery" },
-    shortLabel: { tr: "Agent Keşfi", en: "Agent Ready" },
-    weight: 0.15,
+    label: { tr: "Agentic Keşif (Bonus)", en: "Agentic Discovery (Bonus)" },
+    shortLabel: { tr: "Agentic", en: "Agentic" },
+    weight: 0,
   },
   "technical-aeo": {
     label: { tr: "Teknik SEO ve Güven", en: "Technical SEO & Trust" },
     shortLabel: { tr: "Teknik / Güven", en: "Technical" },
-    weight: 0.15,
+    weight: 0.2,
   },
+};
+
+const VERTICAL_PRIMARY_SCHEMAS: Record<AiReadinessVertical, Set<string>> = {
+  hotel: new Set([
+    "Hotel",
+    "LodgingBusiness",
+    "Resort",
+    "Motel",
+    "Hostel",
+    "BedAndBreakfast",
+    "VacationRental",
+    "Campground",
+    "HotelRoom",
+    "Suite",
+    "Accommodation",
+  ]),
+  ota: new Set([
+    "TravelAgency",
+    "TouristTrip",
+    "Trip",
+    "Offer",
+    "Product",
+    "ItemList",
+    "Hotel",
+    "LodgingBusiness",
+    "Flight",
+    "TouristDestination",
+  ]),
+  airline: new Set(["Airline", "Flight", "Trip", "Offer", "TravelAgency"]),
+  "travel-tech": new Set([
+    "SoftwareApplication",
+    "WebApplication",
+    "TechArticle",
+    "Dataset",
+    "Organization",
+    "Product",
+    "Service",
+  ]),
 };
 
 type RobotsRule = { type: "allow" | "disallow"; path: string };
@@ -230,9 +341,35 @@ function parseRobotsTxt(raw: string) {
   return { groups, sitemaps, contentSignals };
 }
 
-function evaluateBotOnRoot(
+function robotsPatternMatchesPath(pattern: string, targetPath: string): boolean {
+  if (!pattern) return false;
+  const endAnchored = pattern.endsWith("$");
+  const core = endAnchored ? pattern.slice(0, -1) : pattern;
+  const parts = core.split("*");
+  if (parts.length === 1) {
+    return endAnchored ? targetPath === core : targetPath.startsWith(core);
+  }
+  const first = parts[0] ?? "";
+  if (!targetPath.startsWith(first)) return false;
+  let pos = first.length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const part = parts[i] ?? "";
+    if (!part) continue;
+    const found = targetPath.indexOf(part, pos);
+    if (found === -1) return false;
+    pos = found + part.length;
+  }
+  const last = parts[parts.length - 1] ?? "";
+  if (endAnchored) {
+    return last === "" ? true : targetPath.endsWith(last) && targetPath.length - last.length >= pos;
+  }
+  return last === "" ? true : targetPath.indexOf(last, pos) !== -1;
+}
+
+function evaluateBotOnPath(
   parsed: ReturnType<typeof parseRobotsTxt>,
   botName: string,
+  targetPath: string,
 ): BotAccessState {
   const target = botName.toLowerCase();
   const specific = parsed.groups.filter((g) => g.agents.some((a) => a === target));
@@ -243,11 +380,12 @@ function evaluateBotOnRoot(
   const rules = matchedGroups.flatMap((g) => g.rules).filter((r) => r.path.length > 0);
   if (rules.length === 0) return "allowed";
 
+  const pathToCheck = targetPath && targetPath.startsWith("/") ? targetPath : "/";
+  // RFC 9309 path matching: longest matching pattern wins; Allow beats Disallow on tie.
   let bestLen = -1;
   let allowed = true;
   for (const rule of rules) {
-    const normalized = rule.path.replace(/\*.*$/, "");
-    if (normalized === "/" || normalized === "" || "/".startsWith(normalized)) {
+    if (robotsPatternMatchesPath(rule.path, pathToCheck)) {
       const len = rule.path.length;
       if (len > bestLen || (len === bestLen && rule.type === "allow")) {
         bestLen = len;
@@ -258,18 +396,74 @@ function evaluateBotOnRoot(
   return allowed ? "allowed" : "blocked";
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201c",
+  rdquo: "\u201d",
+  euro: "\u20ac",
+  copy: "\u00a9",
+  reg: "\u00ae",
+  trade: "\u2122",
+};
+
 function decodeHtmlEntities(text: string) {
-  return text
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, num) => {
-      const code = Number(num);
-      return Number.isFinite(code) && code >= 32 && code <= 126 ? String.fromCharCode(code) : " ";
-    });
+  return text.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z]{2,8});/g, (full, body: string) => {
+    if (body[0] === "#") {
+      const isHex = body[1] === "x" || body[1] === "X";
+      const code = Number.parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
+      if (
+        Number.isFinite(code) &&
+        code >= 0x20 &&
+        code <= 0x10ffff &&
+        !(code >= 0xd800 && code <= 0xdfff)
+      ) {
+        return String.fromCodePoint(code);
+      }
+      return " ";
+    }
+    const named = NAMED_HTML_ENTITIES[body.toLowerCase()];
+    return named !== undefined ? named : full;
+  });
+}
+
+function sanitizeSchemaType(raw: string): string | null {
+  const clean = raw.replace(/^https?:\/\/schema\.org\//i, "").trim();
+  if (!clean || clean.length > 64) return null;
+  return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(clean) ? clean : null;
+}
+
+function sanitizeRobotsDirectives(raw: string): string {
+  const matches = raw
+    .toLowerCase()
+    .match(
+      /\b(?:noindex|nofollow|noai|noimageai|none|all|nosnippet|noarchive|max-snippet:-?\d+|max-image-preview:[a-z]+)\b/g,
+    );
+  return matches ? [...new Set(matches)].slice(0, 6).join(", ") : "restricted";
+}
+
+function sanitizeContentSignal(raw: string): string {
+  const matches = raw.match(/\b(?:search|ai-input|ai-train)\s*=\s*(?:yes|no)\b/gi);
+  return matches
+    ? matches
+        .slice(0, 4)
+        .map((m) => m.replace(/\s+/g, "").toLowerCase())
+        .join(", ")
+    : "custom";
+}
+
+function sanitizeLangTag(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i.test(trimmed) ? trimmed : "(invalid)";
 }
 
 function parseAttributes(tag: string): Record<string, string> {
@@ -277,8 +471,8 @@ function parseAttributes(tag: string): Record<string, string> {
   const rx = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   let match: RegExpExecArray | null;
   while ((match = rx.exec(tag)) !== null) {
-    if (!match[1]) continue;
-    const key = match[1].toLowerCase();
+    const key = (match[1] ?? "").toLowerCase();
+    if (!key) continue;
     const val = match[2] ?? match[3] ?? match[4] ?? "";
     attrs[key] = decodeHtmlEntities(val.trim());
   }
@@ -370,9 +564,9 @@ function collectJsonLdNode(node: unknown, summary: JsonLdSummary, depth = 0) {
       : [];
 
   for (const t of typeList) {
-    const clean = t.replace(/^https?:\/\/schema\.org\//i, "").trim();
+    const clean = sanitizeSchemaType(t);
     if (!clean) continue;
-    summary.types.add(clean);
+    if (summary.types.size < 64) summary.types.add(clean);
     if (
       clean === "Organization" ||
       clean === "Corporation" ||
@@ -438,11 +632,14 @@ function parseJsonLdBlocks(html: string): JsonLdSummary {
     commercialHits: new Set(),
   };
 
-  const rx = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const rx = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
   while ((match = rx.exec(html)) !== null) {
+    const attrs = parseAttributes(match[1] ?? "");
+    const typeVal = (attrs.type || "").split(";")[0]?.trim().toLowerCase();
+    if (typeVal !== "application/ld+json") continue;
     summary.blockCount += 1;
-    const raw = (match[1] ?? "").trim();
+    const raw = (match[2] ?? "").trim();
     if (!raw) {
       summary.invalidBlocks += 1;
       continue;
@@ -515,18 +712,30 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
   }
 
   const isLive = artifacts.mode === "live";
+  const vertical = normalizeAiReadinessVertical(artifacts.vertical);
   const httpStatus = artifacts.status ?? null;
   const ttfbMs = typeof artifacts.ttfbMs === "number" ? Math.round(artifacts.ttfbMs) : null;
   const redirectCount = artifacts.redirectCount ?? 0;
   const wafBlocked = isLive && detectWafChallenge(httpStatus, html, headers);
 
+  // 1. Parse robots.txt & AI bots (RFC 9309 target path + 5xx full-disallow assumption)
+  const targetPath = (() => {
+    try {
+      const u = new URL(finalUrl);
+      return (u.pathname || "/") + (u.search || "");
+    } catch {
+      return "/";
+    }
+  })();
+  const robotsStatus = artifacts.robotsTxt?.status ?? null;
+  const robotsServerError = Boolean(isLive && robotsStatus !== null && robotsStatus >= 500);
   const robotsAvailable = Boolean(
     isLive &&
-    artifacts.robotsTxt?.status &&
-    artifacts.robotsTxt.status >= 200 &&
-    artifacts.robotsTxt.status < 300 &&
-    artifacts.robotsTxt.content.trim().length > 0 &&
-    !/^\s*<!doctype html|^\s*<html/i.test(artifacts.robotsTxt.content),
+    robotsStatus !== null &&
+    robotsStatus >= 200 &&
+    robotsStatus < 300 &&
+    artifacts.robotsTxt!.content.trim().length > 0 &&
+    !/^\s*<!doctype html|^\s*<html/i.test(artifacts.robotsTxt!.content),
   );
   const parsedRobots = robotsAvailable
     ? parseRobotsTxt(artifacts.robotsTxt!.content)
@@ -535,13 +744,23 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
   const botMatrix: AiBotVerdict[] = AI_BOTS.map(({ bot, role }) => ({
     bot,
     role,
-    state: !isLive ? "unknown" : robotsAvailable ? evaluateBotOnRoot(parsedRobots, bot) : "allowed",
+    state: !isLive
+      ? "unknown"
+      : robotsServerError
+        ? "blocked"
+        : robotsAvailable
+          ? evaluateBotOnPath(parsedRobots, bot, targetPath)
+          : "allowed",
   }));
 
   const searchBots = botMatrix.filter((b) => b.role === "search");
   const blockedSearchBots = searchBots.filter((b) => b.state === "blocked");
   const trainingBots = botMatrix.filter((b) => b.role === "training");
   const blockedTrainingBots = trainingBots.filter((b) => b.state === "blocked");
+
+  const visibleText = extractVisibleText(html);
+  const words = visibleText ? visibleText.split(/\s+/).filter((w) => w.length > 1) : [];
+  const wordCount = words.length;
 
   const metaRobots = extractMeta(html, "robots").toLowerCase();
   const xRobotsTag = (headers["x-robots-tag"] || "").toLowerCase();
@@ -572,8 +791,8 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
           }
         : wafBlocked
           ? {
-              tr: `Sayfa HTTP ${httpStatus ?? "?"} veya bot/CAPTCHA engeli döndürdü; AI tarayıcıları içeriği okuyamayabilir.`,
-              en: `Page returned HTTP ${httpStatus ?? "?"} or a bot/CAPTCHA challenge; AI crawlers may fail to read content.`,
+              tr: `Tarayıcı isteği HTTP ${httpStatus ?? "?"} veya WAF/bot doğrulamasına takıldı. Bu durum sitenizin tüm AI botlarını engellediğini kesin olarak kanıtlamaz; ancak doğrulanmış AI arama botları (OAI-SearchBot, PerplexityBot, Claude-SearchBot) için WAF muafiyetini doğrulamanız gerekir.`,
+              en: `Scanner request hit HTTP ${httpStatus ?? "?"} or a WAF/bot challenge. This does not prove every AI bot is blocked, but you should verify WAF exemptions for verified AI search crawlers (OAI-SearchBot, PerplexityBot, Claude-SearchBot).`,
             }
           : {
               tr: `HTTP ${httpStatus ?? 200} ile doğrudan HTML alındı, bot engeli veya CAPTCHA duvarı görülmedi.`,
@@ -618,9 +837,9 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
         ? "info"
         : blockedSearchBots.length === 0
           ? "pass"
-          : blockedSearchBots.length < searchBots.length
-            ? "warn"
-            : "fail",
+          : blockedSearchBots.length >= Math.ceil(searchBots.length / 2)
+            ? "fail"
+            : "warn",
       score: !isLive
         ? null
         : Math.round(((searchBots.length - blockedSearchBots.length) / searchBots.length) * 100),
@@ -654,39 +873,39 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
       id: "ai-training-bots",
       category: "ai-access",
       status: !isLive ? "info" : blockedTrainingBots.length === 0 ? "pass" : "info",
-      score: !isLive ? null : blockedTrainingBots.length === 0 ? 100 : 80,
+      score: null,
       title: {
-        tr: "AI eğitim ve grounding botları (GPTBot, ClaudeBot, Google-Extended)",
-        en: "AI training & grounding crawlers (GPTBot, ClaudeBot, Google-Extended)",
+        tr: "AI eğitim botları (GPTBot, ClaudeBot, Google-Extended · Nötr)",
+        en: "AI training crawlers (GPTBot, ClaudeBot, Google-Extended · Neutral)",
       },
       evidence: !isLive
         ? { tr: "HTML modunda atlandı.", en: "Skipped in HTML mode." }
         : blockedTrainingBots.length === 0
           ? {
-              tr: "GPTBot, ClaudeBot ve Google-Extended kök dizinde engellenmemiş.",
-              en: "GPTBot, ClaudeBot and Google-Extended are allowed at root.",
+              tr: "GPTBot, ClaudeBot ve Google-Extended kök dizinde engellenmemiş (politikadır, skoru etkilemez).",
+              en: "GPTBot, ClaudeBot and Google-Extended are allowed at root (policy choice, neutral to score).",
             }
           : {
-              tr: `Kısıtlanan eğitim botları: ${blockedTrainingBots.map((b) => b.bot).join(", ")} (bilinçli tercih olabilir; arama botlarından ayrı yönetilmelidir).`,
-              en: `Restricted training bots: ${blockedTrainingBots.map((b) => b.bot).join(", ")} (valid policy choice if search bots remain allowed).`,
+              tr: `Kısıtlanan eğitim botları: ${blockedTrainingBots.map((b) => b.bot).join(", ")} — bilinçli telif politikasıdır ve AI Arama Hazırlık puanınızı düşürmez.`,
+              en: `Restricted training bots: ${blockedTrainingBots.map((b) => b.bot).join(", ")} — valid copyright policy choice; does not penalize your AI Search Readiness score.`,
             },
       fix: null,
     },
     {
       id: "meta-robots",
       category: "ai-access",
-      status: hasNoIndex ? "fail" : hasNoAi ? "warn" : "pass",
-      score: hasNoIndex ? 0 : hasNoAi ? 65 : 100,
+      status: hasNoIndex ? "fail" : hasNoAi ? "warn" : !isLive && wordCount < 30 ? "info" : "pass",
+      score: hasNoIndex ? 0 : hasNoAi ? 65 : !isLive && wordCount < 30 ? null : 100,
       title: { tr: "Meta robots ve X-Robots-Tag", en: "Meta robots & X-Robots-Tag" },
       evidence: hasNoIndex
         ? {
-            tr: `Sayfada noindex sinyali tespit edildi (${metaRobots || xRobotsTag}).`,
-            en: `noindex directive detected (${metaRobots || xRobotsTag}).`,
+            tr: `Sayfada noindex sinyali tespit edildi (${sanitizeRobotsDirectives(metaRobots || xRobotsTag)}).`,
+            en: `noindex directive detected (${sanitizeRobotsDirectives(metaRobots || xRobotsTag)}).`,
           }
         : hasNoAi
           ? {
-              tr: `Sayfada noai/noimageai kısıtlaması var (${metaRobots || xRobotsTag}).`,
-              en: `noai/noimageai restriction present (${metaRobots || xRobotsTag}).`,
+              tr: `Sayfada noai/noimageai kısıtlaması var (${sanitizeRobotsDirectives(metaRobots || xRobotsTag)}).`,
+              en: `noai/noimageai restriction present (${sanitizeRobotsDirectives(metaRobots || xRobotsTag)}).`,
             }
           : {
               tr: "İndekslemeyi veya AI özetlemeyi engelleyen noindex/noai etiketi yok.",
@@ -702,11 +921,23 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     },
   ];
 
+  // 2. Travel Schema & Entities (vertical-aware)
   const jsonLd = parseJsonLdBlocks(html);
   const detectedSchemas = [...jsonLd.types].sort();
-  const travelHits = detectedSchemas.filter((t) => TRAVEL_SCHEMA_TYPES.has(t));
+  const verticalExpectedSet = VERTICAL_PRIMARY_SCHEMAS[vertical];
+  const verticalMeta = AI_READINESS_VERTICALS.find((v) => v.id === vertical)!;
+  const verticalHits = detectedSchemas.filter(
+    (t) => verticalExpectedSet.has(t) || TRAVEL_SCHEMA_TYPES.has(t),
+  );
   const generalHits = detectedSchemas.filter((t) => GENERAL_CONTENT_SCHEMA_TYPES.has(t));
   const aeoHits = detectedSchemas.filter((t) => AEO_SCHEMA_TYPES.has(t));
+  const expectedSchemaList = verticalMeta.expectedSchemas.slice(0, 4).join(", ");
+  const hasTravelTechProductSchema =
+    vertical === "travel-tech" &&
+    detectedSchemas.some((t) =>
+      ["SoftwareApplication", "WebApplication", "Dataset", "TechArticle", "Product"].includes(t),
+    );
+  const commercialPassed = jsonLd.hasCommercialSignal || hasTravelTechProductSchema;
 
   const schemaChecks: AiReadinessCheck[] = [
     {
@@ -741,65 +972,82 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     {
       id: "travel-entity-schema",
       category: "travel-schema",
-      status: travelHits.length > 0 ? "pass" : generalHits.length > 0 ? "warn" : "fail",
-      score: travelHits.length > 0 ? 100 : generalHits.length > 0 ? 65 : 0,
+      status: verticalHits.length > 0 ? "pass" : generalHits.length > 0 ? "warn" : "fail",
+      score: verticalHits.length > 0 ? 100 : generalHits.length > 0 ? 65 : 0,
       title: {
-        tr: "Seyahat varlık şeması (Hotel, TravelAgency, Flight, Resort)",
-        en: "Travel entity schema (Hotel, TravelAgency, Flight, Resort)",
+        tr: `${verticalMeta.shortLabel.tr} varlık şeması (${expectedSchemaList})`,
+        en: `${verticalMeta.shortLabel.en} entity schema (${expectedSchemaList})`,
       },
       evidence:
-        travelHits.length > 0
+        verticalHits.length > 0
           ? {
-              tr: `Seyahat odaklı şema türleri bulundu: ${travelHits.join(", ")}.`,
-              en: `Travel-specific schema types detected: ${travelHits.join(", ")}.`,
+              tr: `${verticalMeta.label.tr} profili için uygun varlık şemaları bulundu: ${verticalHits.join(", ")}.`,
+              en: `Matching entity schemas detected for ${verticalMeta.label.en}: ${verticalHits.join(", ")}.`,
             }
           : generalHits.length > 0
             ? {
-                tr: `Genel şemalar var (${generalHits.slice(0, 5).join(", ")}), ancak Hotel/LodgingBusiness/TravelAgency/Flight gibi seyahat varlık şeması yok.`,
-                en: `Generic schemas present (${generalHits.slice(0, 5).join(", ")}), but no travel-specific entity type (Hotel, LodgingBusiness, TravelAgency, Flight).`,
+                tr: `Genel şemalar var (${generalHits.slice(0, 5).join(", ")}), ancak ${verticalMeta.label.tr} için önerilen ${expectedSchemaList} varlık şeması bulunamadı.`,
+                en: `Generic schemas present (${generalHits.slice(0, 5).join(", ")}), but none of the recommended ${verticalMeta.label.en} entity types (${expectedSchemaList}).`,
               }
             : {
-                tr: "Ne seyahat ne de temel içerik varlık şeması tespit edildi.",
-                en: "Neither travel-specific nor core entity schemas were detected.",
+                tr: `Ne ${verticalMeta.label.tr} odaklı ne de temel içerik varlık şeması tespit edildi.`,
+                en: `Neither ${verticalMeta.label.en}-specific nor core entity schemas were detected.`,
               },
       fix:
-        travelHits.length === 0
+        verticalHits.length === 0
           ? {
-              tr: "Otel sayfalarında Hotel / LodgingBusiness, OTA/acente sayfalarında TravelAgency, uçuş/tur sayfalarında Flight veya TouristTrip JSON-LD şeması ekleyin.",
-              en: "Add Hotel / LodgingBusiness on property pages, TravelAgency on OTA/agency pages, or Flight / TouristTrip on transport and tour pages.",
+              tr: `${verticalMeta.label.tr} profiliniz için ilk HTML çıktısına ${expectedSchemaList} JSON-LD şemasını ekleyin.`,
+              en: `Add ${expectedSchemaList} JSON-LD schema in the initial HTML for your ${verticalMeta.label.en} profile.`,
             }
           : null,
     },
     {
       id: "commercial-signals",
       category: "travel-schema",
-      status: jsonLd.hasCommercialSignal ? "pass" : "warn",
-      score: jsonLd.hasCommercialSignal ? 100 : 35,
-      title: {
-        tr: "Fiyat, konum ve değerlendirme sinyalleri (Offer, Rating, Geo)",
-        en: "Price, location & rating signals (Offer, Rating, Geo)",
-      },
+      status: commercialPassed ? "pass" : "warn",
+      score: commercialPassed ? 100 : 35,
+      title:
+        vertical === "travel-tech"
+          ? {
+              tr: "Ürün, fiyatlandırma ve değerlendirme sinyalleri (Offer, Rating, Dataset)",
+              en: "Product, pricing & rating signals (Offer, Rating, Dataset)",
+            }
+          : {
+              tr: "Fiyat, konum ve değerlendirme sinyalleri (Offer, Rating, Geo)",
+              en: "Price, location & rating signals (Offer, Rating, Geo)",
+            },
       evidence: jsonLd.hasCommercialSignal
         ? {
             tr: `Yapısal ticari/konum alanları bulundu: ${[...jsonLd.commercialHits].slice(0, 6).join(", ")}.`,
             en: `Structured commercial/location fields found: ${[...jsonLd.commercialHits].slice(0, 6).join(", ")}.`,
           }
-        : {
-            tr: "JSON-LD içinde Offer, priceCurrency, AggregateRating, address veya geo alanı görülmedi.",
-            en: "No Offer, priceCurrency, AggregateRating, address or geo properties found in JSON-LD.",
-          },
-      fix: !jsonLd.hasCommercialSignal
+        : hasTravelTechProductSchema
+          ? {
+              tr: "Travel-Tech ürün/veri seti şeması bulundu; isteğe bağlı olarak Offer veya AggregateRating ekleyerek ticari karşılaştırma sinyalini güçlendirebilirsiniz.",
+              en: "Travel-Tech product/dataset schema found; optionally add Offer or AggregateRating to strengthen commercial comparisons.",
+            }
+          : {
+              tr: "JSON-LD içinde Offer, priceCurrency, AggregateRating, address veya geo alanı görülmedi.",
+              en: "No Offer, priceCurrency, AggregateRating, address or geo properties found in JSON-LD.",
+            },
+      fix: !commercialPassed
         ? {
-            tr: "AI asistanların fiyat, konum ve puan karşılaştırması yapabilmesi için JSON-LD'ye priceCurrency, priceRange/Offer, address, geo ve AggregateRating ekleyin.",
-            en: "Include priceCurrency, Offer/priceRange, address, geo coordinates and AggregateRating in JSON-LD so AI assistants can cite pricing and ratings.",
+            tr:
+              vertical === "travel-tech"
+                ? "AI asistanların ürününüzü karşılaştırabilmesi için SoftwareApplication içine offers, priceCurrency veya AggregateRating alanları ekleyin."
+                : "AI asistanların fiyat, konum ve puan karşılaştırması yapabilmesi için JSON-LD'ye priceCurrency, priceRange/Offer, address, geo ve AggregateRating ekleyin.",
+            en:
+              vertical === "travel-tech"
+                ? "Include offers, priceCurrency or AggregateRating inside SoftwareApplication so AI assistants can compare your product."
+                : "Include priceCurrency, Offer/priceRange, address, geo coordinates and AggregateRating in JSON-LD so AI assistants can cite pricing and ratings.",
           }
         : null,
     },
     {
       id: "aeo-schema",
       category: "travel-schema",
-      status: aeoHits.length > 0 ? "pass" : "warn",
-      score: aeoHits.length > 0 ? 100 : 40,
+      status: aeoHits.length > 0 ? "pass" : jsonLd.blockCount === 0 ? "fail" : "warn",
+      score: aeoHits.length > 0 ? 100 : jsonLd.blockCount === 0 ? 0 : 40,
       title: {
         tr: "Yanıt motoru şemaları (FAQPage, BreadcrumbList, Dataset)",
         en: "Answer-engine schemas (FAQPage, BreadcrumbList, Dataset)",
@@ -856,9 +1104,7 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     },
   ];
 
-  const visibleText = extractVisibleText(html);
-  const words = visibleText ? visibleText.split(/\s+/).filter((w) => w.length > 1) : [];
-  const wordCount = words.length;
+  // 3. SSR & Content Readability
   const hasSpaShellMarker =
     /<div\s+id=["'](?:root|app|__next|__nuxt)["'][^>]*>\s*<\/div>/i.test(html) ||
     /enable javascript|javascript is required|javascript'i etkinleştir/i.test(visibleText);
@@ -894,6 +1140,8 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
   for (const tag of imgTags) {
     const attrs = parseAttributes(tag);
     if (attrs["aria-hidden"] === "true" || attrs.role === "presentation") continue;
+    // WCAG: explicit alt="" marks a decorative image and should not be counted as missing alt text (#13).
+    if ("alt" in attrs && attrs.alt.trim() === "") continue;
     decorativeOrCounted += 1;
     if (attrs.alt && attrs.alt.trim().length > 0) imgWithAlt += 1;
   }
@@ -911,11 +1159,13 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
             ? "warn"
             : "pass",
       score:
-        wafBlocked || (hasSpaShellMarker && wordCount < 120) || wordCount < 80
-          ? 15
-          : wordCount < 220
-            ? 65
-            : 100,
+        wafBlocked || wordCount < 20
+          ? 0
+          : (hasSpaShellMarker && wordCount < 120) || wordCount < 80
+            ? 15
+            : wordCount < 220
+              ? 65
+              : 100,
       title: {
         tr: "JavaScript olmadan ilk HTML okunabilirliği (SSR)",
         en: "First-HTML readability without JavaScript (SSR)",
@@ -997,7 +1247,7 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
       id: "answer-formats",
       category: "ssr-content",
       status: answerFormatCount >= 2 ? "pass" : answerFormatCount === 1 ? "warn" : "fail",
-      score: answerFormatCount >= 2 ? 100 : answerFormatCount === 1 ? 60 : 20,
+      score: answerFormatCount >= 2 ? 100 : answerFormatCount === 1 ? 60 : 0,
       title: {
         tr: "AI alıntılamasına uygun içerik blokları (liste, tablo, soru başlığı)",
         en: "AI-citable content formats (lists, tables, Q&A headings)",
@@ -1017,18 +1267,31 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     {
       id: "image-alt-coverage",
       category: "ssr-content",
-      status: altRatio >= 85 ? "pass" : altRatio >= 50 ? "warn" : "fail",
-      score: altRatio,
+      status:
+        decorativeOrCounted === 0
+          ? "info"
+          : altRatio >= 85
+            ? "pass"
+            : altRatio >= 50
+              ? "warn"
+              : "fail",
+      score: decorativeOrCounted === 0 ? null : altRatio,
       title: { tr: "Görsel alt metin kapsamı", en: "Image alt-text coverage" },
       evidence:
         decorativeOrCounted === 0
           ? {
-              tr: "İlk HTML'de içerik görseli (<img>) tespit edilmedi.",
-              en: "No content <img> tags detected in initial HTML.",
+              tr:
+                imgTags.length > 0
+                  ? `${imgTags.length} görsel yalnızca dekoratif (alt="") olarak işaretlenmiş.`
+                  : "İlk HTML'de içerik görseli (<img>) tespit edilmedi.",
+              en:
+                imgTags.length > 0
+                  ? `All ${imgTags.length} image(s) are explicitly marked decorative (alt="").`
+                  : "No content <img> tags detected in initial HTML.",
             }
           : {
-              tr: `${decorativeOrCounted} görselin ${imgWithAlt} tanesinde açıklayıcı alt metni var (%${altRatio}).`,
-              en: `${imgWithAlt} of ${decorativeOrCounted} images include descriptive alt text (${altRatio}%).`,
+              tr: `${decorativeOrCounted} içerik görselinin ${imgWithAlt} tanesinde açıklayıcı alt metni var (%${altRatio}).`,
+              en: `${imgWithAlt} of ${decorativeOrCounted} content images include descriptive alt text (${altRatio}%).`,
             },
       fix:
         altRatio < 85 && decorativeOrCounted > 0
@@ -1040,6 +1303,7 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     },
   ];
 
+  // 4. AI & Agent Discovery
   const llmsAvailable = Boolean(
     isLive &&
     artifacts.llmsTxt?.status &&
@@ -1152,8 +1416,8 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
             en: "Headers not checked in HTML mode.",
           }
         : {
-            tr: `robots.txt Content-Signal: ${hasContentSignal ? (parsedRobots.contentSignals[0] ?? "") : "yok"} · Link describedby/llms: ${hasLinkDescribedBy ? "var" : "yok"}.`,
-            en: `robots.txt Content-Signal: ${hasContentSignal ? (parsedRobots.contentSignals[0] ?? "") : "none"} · Link describedby/llms: ${hasLinkDescribedBy ? "present" : "none"}.`,
+            tr: `robots.txt Content-Signal: ${hasContentSignal ? sanitizeContentSignal(parsedRobots.contentSignals[0] || "") : "yok"} · Link describedby/llms: ${hasLinkDescribedBy ? "var" : "yok"}.`,
+            en: `robots.txt Content-Signal: ${hasContentSignal ? sanitizeContentSignal(parsedRobots.contentSignals[0] || "") : "none"} · Link describedby/llms: ${hasLinkDescribedBy ? "present" : "none"}.`,
           },
       fix:
         isLive && !(hasContentSignal || hasLinkDescribedBy)
@@ -1225,6 +1489,7 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     },
   ];
 
+  // 5. Technical SEO & Trust (E-E-A-T)
   const isHttps = /^https:\/\//i.test(finalUrl);
   const title = extractTitle(html);
   const metaDesc = extractMeta(html, "description");
@@ -1243,9 +1508,11 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     if (rel === "alternate" && attrs.hreflang) hreflangCount += 1;
   }
   const htmlTag = html.match(/<html\b[^>]*>/i)?.[0] || "";
-  const htmlLang = parseAttributes(htmlTag).lang || "";
+  const htmlLang = sanitizeLangTag(parseAttributes(htmlTag).lang || "");
+  const hasValidHtmlLang = Boolean(htmlLang && htmlLang !== "(invalid)");
   const hasViewport = Boolean(extractMeta(html, "viewport"));
-  const metaHygieneScore = (hasCanonical ? 40 : 0) + (htmlLang ? 35 : 0) + (hasViewport ? 25 : 0);
+  const metaHygieneScore =
+    (hasCanonical ? 40 : 0) + (hasValidHtmlLang ? 35 : 0) + (hasViewport ? 25 : 0);
 
   const ogTitle = extractMeta(html, "og:title", "property");
   const ogImage = extractMeta(html, "og:image", "property");
@@ -1263,26 +1530,32 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     {
       id: "https-and-redirects",
       category: "technical-aeo",
-      status: !isLive
-        ? isHttps
-          ? "pass"
-          : "warn"
-        : isHttps && redirectCount <= 1
-          ? "pass"
-          : isHttps && redirectCount <= 2
-            ? "warn"
-            : "fail",
-      score: !isLive
-        ? isHttps
-          ? 100
-          : 50
-        : !isHttps
-          ? 0
-          : redirectCount <= 1
-            ? 100
-            : redirectCount === 2
-              ? 70
-              : 35,
+      status:
+        !isLive && wordCount < 30
+          ? "info"
+          : !isLive
+            ? isHttps
+              ? "pass"
+              : "warn"
+            : isHttps && redirectCount <= 1
+              ? "pass"
+              : isHttps && redirectCount <= 2
+                ? "warn"
+                : "fail",
+      score:
+        !isLive && wordCount < 30
+          ? null
+          : !isLive
+            ? isHttps
+              ? 100
+              : 50
+            : !isHttps
+              ? 0
+              : redirectCount <= 1
+                ? 100
+                : redirectCount === 2
+                  ? 70
+                  : 35,
       title: { tr: "HTTPS ve yönlendirme zinciri", en: "HTTPS & redirect chain" },
       evidence: {
         tr: `Protokol: ${isHttps ? "HTTPS" : "HTTP"} · Yönlendirme sayısı: ${redirectCount}.`,
@@ -1392,10 +1665,21 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
   ).map((id) => {
     const checks = grouped[id];
     const scored = checks.filter((c) => typeof c.score === "number");
-    const score =
+    let score =
       scored.length > 0
         ? Math.round(scored.reduce((sum, c) => sum + (c.score as number), 0) / scored.length)
         : 0;
+    // Cap ai-access when critical live crawl blockers are present (#12).
+    if (id === "ai-access" && isLive) {
+      if (wafBlocked || hasNoIndex || blockedSearchBots.length === searchBots.length) {
+        score = Math.min(score, 25);
+      } else if (blockedSearchBots.length >= Math.ceil(searchBots.length / 2)) {
+        const botRatioScore = Math.round(
+          ((searchBots.length - blockedSearchBots.length) / searchBots.length) * 100,
+        );
+        score = Math.min(score, botRatioScore + 15);
+      }
+    }
     return {
       id,
       label: CATEGORY_META[id].label,
@@ -1409,15 +1693,272 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
     };
   });
 
-  const activeCategories = categories.filter((cat) =>
-    cat.checks.some((check) => typeof check.score === "number"),
+  // Dual-score model (v2.0):
+  // 1) AI Search Readiness (main 0-100 score): weighted over the 4 core search axes (weight > 0)
+  // 2) Agentic Commerce Readiness (bonus 0-100 score): dedicated agent-discovery axis
+  const activeSearchCategories = categories.filter(
+    (cat) => cat.weight > 0 && cat.checks.some((check) => typeof check.score === "number"),
   );
-  const weightSum = activeCategories.reduce((sum, cat) => sum + cat.weight, 0) || 1;
-  const overallScore = Math.round(
-    activeCategories.reduce((sum, cat) => sum + cat.score * (cat.weight / weightSum), 0),
+  const searchWeightSum = activeSearchCategories.reduce((sum, cat) => sum + cat.weight, 0) || 1;
+  const searchReadinessScore = Math.round(
+    activeSearchCategories.reduce(
+      (sum, cat) => sum + cat.score * (cat.weight / searchWeightSum),
+      0,
+    ),
   );
+  const overallScore = searchReadinessScore;
+  const agenticCategory = categories.find((cat) => cat.id === "agent-discovery");
+  const agenticReadinessScore = agenticCategory ? agenticCategory.score : 0;
   const gradeInfo = computeGrade(overallScore);
 
+  // Compute realistic potentialScore after fixing the top 3 highest-impact search checks
+  const searchFixCandidates = activeSearchCategories.flatMap((cat) => {
+    const scoredCount = cat.checks.filter((c) => typeof c.score === "number").length || 1;
+    const effectiveWeight = cat.weight / searchWeightSum;
+    return cat.checks
+      .filter(
+        (c): c is AiReadinessCheck & { score: number } =>
+          typeof c.score === "number" &&
+          (c.status === "fail" || c.status === "warn") &&
+          c.score < 100,
+      )
+      .map((c) => ({
+        id: c.id,
+        categoryId: cat.id,
+        gain: ((100 - c.score) / scoredCount) * effectiveWeight,
+        isFail: c.status === "fail" ? 1 : 0,
+      }));
+  });
+  searchFixCandidates.sort((a, b) => b.gain - a.gain || b.isFail - a.isFail);
+  const top3FixIds = new Set(searchFixCandidates.slice(0, 3).map((item) => item.id));
+  const projectedScore =
+    top3FixIds.size === 0
+      ? searchReadinessScore
+      : Math.round(
+          activeSearchCategories.reduce((sum, cat) => {
+            const scored = cat.checks.filter((c) => typeof c.score === "number");
+            const nextCatScore =
+              scored.length > 0
+                ? Math.round(
+                    scored.reduce(
+                      (acc, c) => acc + (top3FixIds.has(c.id) ? 100 : (c.score as number)),
+                      0,
+                    ) / scored.length,
+                  )
+                : cat.score;
+            return sum + nextCatScore * (cat.weight / searchWeightSum);
+          }, 0),
+        );
+  const potentialScore = Math.min(100, Math.max(searchReadinessScore, projectedScore));
+
+  // Platform-level visual verdicts (ChatGPT, Perplexity, Claude, Google AI)
+  const botState = (name: string): BotAccessState =>
+    botMatrix.find((b) => b.bot === name)?.state ?? "unknown";
+  const oaiSearchBlocked = botState("OAI-SearchBot") === "blocked";
+  const chatgptUserBlocked = botState("ChatGPT-User") === "blocked";
+  const perplexityBlocked = botState("PerplexityBot") === "blocked";
+  const claudeSearchBlocked = botState("Claude-SearchBot") === "blocked";
+  const lowSsrContent = wordCount < 80 || (hasSpaShellMarker && wordCount < 120);
+
+  const platformAccess: AiPlatformVerdict[] = [
+    {
+      id: "chatgpt",
+      name: "ChatGPT Search",
+      signal: "OAI-SearchBot · ChatGPT-User",
+      state:
+        hasNoIndex || (oaiSearchBlocked && chatgptUserBlocked)
+          ? "blocked"
+          : !isLive || wafBlocked || oaiSearchBlocked || chatgptUserBlocked || lowSsrContent
+            ? "verify"
+            : "accessible",
+      detail:
+        hasNoIndex || (oaiSearchBlocked && chatgptUserBlocked)
+          ? {
+              tr: hasNoIndex
+                ? "noindex etiketi kaynak göstermeyi kesiyor."
+                : "robots.txt ChatGPT arama botlarını engelliyor.",
+              en: hasNoIndex
+                ? "noindex prevents citation in answers."
+                : "robots.txt blocks ChatGPT search crawlers.",
+            }
+          : !isLive
+            ? {
+                tr: "HTML modunda robots.txt kontrol edilmedi.",
+                en: "robots.txt not checked in HTML mode.",
+              }
+            : wafBlocked
+              ? {
+                  tr: "WAF muafiyeti doğrulanmalı.",
+                  en: "Verify WAF exemption for OpenAI crawlers.",
+                }
+              : oaiSearchBlocked || chatgptUserBlocked
+                ? {
+                    tr: "Arama botlarından biri kısıtlı.",
+                    en: "One of OpenAI's search bots is blocked.",
+                  }
+                : lowSsrContent
+                  ? {
+                      tr: "İlk HTML içeriği zayıf (SSR riski).",
+                      en: "Thin initial HTML (SSR risk).",
+                    }
+                  : {
+                      tr: "Tarama ve alıntı erişimi açık.",
+                      en: "Crawl and citation access open.",
+                    },
+    },
+    {
+      id: "perplexity",
+      name: "Perplexity",
+      signal: "PerplexityBot · SSR",
+      state:
+        hasNoIndex || perplexityBlocked
+          ? "blocked"
+          : !isLive || wafBlocked || lowSsrContent
+            ? "verify"
+            : "accessible",
+      detail:
+        hasNoIndex || perplexityBlocked
+          ? {
+              tr: hasNoIndex ? "noindex etiketi aktif." : "robots.txt PerplexityBot'u engelliyor.",
+              en: hasNoIndex ? "noindex directive active." : "robots.txt blocks PerplexityBot.",
+            }
+          : !isLive
+            ? {
+                tr: "HTML modunda robots.txt kontrol edilmedi.",
+                en: "robots.txt not checked in HTML mode.",
+              }
+            : wafBlocked
+              ? {
+                  tr: "WAF muafiyeti doğrulanmalı.",
+                  en: "Verify WAF exemption for PerplexityBot.",
+                }
+              : lowSsrContent
+                ? {
+                    tr: "İlk HTML metni çok az.",
+                    en: "Low first-HTML word count.",
+                  }
+                : {
+                    tr: "Canlı kaynak erişimi açık.",
+                    en: "Live citation crawl open.",
+                  },
+    },
+    {
+      id: "claude",
+      name: "Claude Search",
+      signal: "Claude-SearchBot",
+      state:
+        hasNoIndex || claudeSearchBlocked
+          ? "blocked"
+          : !isLive || wafBlocked || lowSsrContent
+            ? "verify"
+            : "accessible",
+      detail:
+        hasNoIndex || claudeSearchBlocked
+          ? {
+              tr: hasNoIndex
+                ? "noindex etiketi aktif."
+                : "robots.txt Claude-SearchBot'u engelliyor.",
+              en: hasNoIndex ? "noindex directive active." : "robots.txt blocks Claude-SearchBot.",
+            }
+          : !isLive
+            ? {
+                tr: "HTML modunda robots.txt kontrol edilmedi.",
+                en: "robots.txt not checked in HTML mode.",
+              }
+            : wafBlocked
+              ? {
+                  tr: "WAF muafiyeti doğrulanmalı.",
+                  en: "Verify WAF exemption for Claude-SearchBot.",
+                }
+              : lowSsrContent
+                ? {
+                    tr: "İlk HTML içeriği yetersiz.",
+                    en: "Thin initial HTML copy.",
+                  }
+                : {
+                    tr: "Canlı arama erişimi açık.",
+                    en: "Live search crawl open.",
+                  },
+    },
+    {
+      id: "google-ai",
+      name: "Google AI Overviews",
+      signal: "Schema · Canonical · SSR",
+      state: hasNoIndex
+        ? "blocked"
+        : wafBlocked || detectedSchemas.length === 0 || !hasCanonical || lowSsrContent
+          ? "verify"
+          : "accessible",
+      detail: hasNoIndex
+        ? {
+            tr: "noindex nedeniyle dizine alınmıyor.",
+            en: "Blocked from indexing by noindex.",
+          }
+        : wafBlocked
+          ? {
+              tr: "WAF/403 yanıtı incelenmeli.",
+              en: "Review WAF/403 response.",
+            }
+          : detectedSchemas.length === 0
+            ? {
+                tr: "JSON-LD şeması eksik.",
+                en: "Missing JSON-LD structured data.",
+              }
+            : !hasCanonical || lowSsrContent
+              ? {
+                  tr: !hasCanonical ? "Canonical etiketi eksik." : "İlk HTML içeriği zayıf.",
+                  en: !hasCanonical ? "Canonical tag missing." : "Thin initial HTML copy.",
+                }
+              : {
+                  tr: "Şema ve kanonik sinyaller hazır.",
+                  en: "Schema & canonical signals ready.",
+                },
+    },
+  ];
+
+  // Executive 1-sentence business impact summary
+  const businessImpact: LocaleText = wafBlocked
+    ? {
+        tr: `WAF/bot koruması tarayıcı erişimini durdurdu; doğrulanmış AI arama botları muaf değilse ${targetHost} yanıtları ChatGPT ve Perplexity'de kaynak olarak görünmeyebilir.`,
+        en: `WAF/bot protection blocked the scanner request; unless verified AI search crawlers are exempted, ${targetHost} may be invisible in ChatGPT and Perplexity answers.`,
+      }
+    : hasNoIndex
+      ? {
+          tr: `Sayfadaki noindex etiketi nedeniyle arama ve AI yanıt motorları ${targetHost} içeriğini kaynak gösteremiyor.`,
+          en: `An active noindex directive prevents search engines and AI assistants from citing ${targetHost}.`,
+        }
+      : blockedSearchBots.length > 0
+        ? {
+            tr: `robots.txt dosyanız canlı AI arama botlarını (${blockedSearchBots.map((b) => b.bot).join(", ")}) engellediği için kullanıcılar markanızı sorduğunda güncel fiyat ve bilgileriniz okunamıyor.`,
+            en: `Your robots.txt blocks live AI search bots (${blockedSearchBots.map((b) => b.bot).join(", ")}), preventing assistants from reading live rates and copy when travelers ask about your brand.`,
+          }
+        : lowSsrContent
+          ? {
+              tr: `İlk HTML içinde yalnızca ${wordCount} görünür kelime var; JavaScript çalıştırmayan AI tarayıcıları oda, fiyat ve özellik detaylarınızı göremiyor.`,
+              en: `Only ${wordCount} readable words exist in the initial HTML; AI crawlers that skip JavaScript cannot see your rooms, pricing or key features.`,
+            }
+          : jsonLd.blockCount === 0
+            ? {
+                tr: `Yapısal veri (JSON-LD) bulunmadığı için AI motorları ${verticalMeta.label.tr} fiyat, konum ve marka bilgilerinizi doğrulanmış kaynak olarak eşleştirmekte zorlanıyor.`,
+                en: `Without JSON-LD structured data, AI engines struggle to verify your ${verticalMeta.label.en} pricing, ratings and brand entity.`,
+              }
+            : searchReadinessScore >= 85
+              ? {
+                  tr: `${targetHost} temel AI arama görünürlüğünde güçlü (${searchReadinessScore}/100); şimdi agentic keşif (/llms.txt, MCP) ve rakip karşılaştırmasına odaklanabilirsiniz.`,
+                  en: `${targetHost} has strong core AI search visibility (${searchReadinessScore}/100); focus next on agentic discovery (/llms.txt, MCP) and outranking competitors.`,
+                }
+              : {
+                  tr: `AI arama motorları ${targetHost} sayfasına ulaşabiliyor, ancak ilk 3 teknik düzeltmeyi uygulayarak skorunuzu tahmini ${potentialScore}/100 bandına çıkarabilirsiniz.`,
+                  en: `AI search engines can reach ${targetHost}, and shipping the top 3 technical fixes can lift your score to an estimated ${potentialScore}/100.`,
+                };
+
+  const CRITICAL_CHECK_PRIORITY: Record<string, number> = {
+    "waf-challenge": 4,
+    "meta-robots": 3,
+    "ai-search-bots": 3,
+    "ssr-text-volume": 2,
+    "jsonld-present": 2,
+  };
   const topFixes = categories
     .flatMap((cat) =>
       cat.checks
@@ -1432,29 +1973,261 @@ export function analyzeTravelAiReadiness(artifacts: AiReadinessArtifacts): AiRea
           status: c.status,
           title: c.title,
           fix: c.fix,
+          isCoreSearch: cat.weight > 0 ? 1 : 0,
+          criticalBoost: CRITICAL_CHECK_PRIORITY[c.id] ?? 0,
         })),
     )
-    .sort((a, b) => (a.status === b.status ? 0 : a.status === "fail" ? -1 : 1))
-    .slice(0, 6);
+    .sort((a, b) => {
+      if (a.isCoreSearch !== b.isCoreSearch) return b.isCoreSearch - a.isCoreSearch;
+      if (a.status !== b.status) return a.status === "fail" ? -1 : 1;
+      if (a.criticalBoost !== b.criticalBoost) return b.criticalBoost - a.criticalBoost;
+      return 0;
+    })
+    .slice(0, 6)
+    .map(({ id, category, categoryLabel, status, title, fix }) => ({
+      id,
+      category,
+      categoryLabel,
+      status,
+      title,
+      fix,
+    }));
 
   return {
     url: artifacts.url,
     finalUrl,
     targetHost,
     mode: artifacts.mode,
+    vertical,
+    methodologyVersion: "2.0",
     scannedAt: new Date().toISOString(),
     httpStatus,
     ttfbMs,
     redirectCount,
     wafBlocked,
+    ...(artifacts.htmlTruncated ? { truncated: true } : {}),
     overallScore,
+    searchReadinessScore,
+    agenticReadinessScore,
+    potentialScore,
     grade: gradeInfo.grade,
     tier: { tone: gradeInfo.tone, label: gradeInfo.label },
+    businessImpact,
+    platformAccess,
     wordCount,
     detectedSchemas,
     botMatrix,
     categories,
     topFixes,
+  };
+}
+
+export function buildDeveloperFixSnippets(
+  report: AiReadinessReport,
+  locale: "tr" | "en",
+): DeveloperFixSnippets {
+  const tr = locale === "tr";
+  const host = report.targetHost || "example-hotel.com";
+  const origin = `https://${host}`;
+  const brandName = (host.replace(/^www\./, "").split(".")[0] || "Example Travel")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
+  let schemaTitle: LocaleText;
+  let schemaObject: Record<string, unknown>;
+
+  if (report.vertical === "ota") {
+    schemaTitle = { tr: "TravelAgency + Offer JSON-LD", en: "TravelAgency + Offer JSON-LD" };
+    schemaObject = {
+      "@context": "https://schema.org",
+      "@type": "TravelAgency",
+      name: brandName,
+      url: origin,
+      description: tr
+        ? `${brandName} otel, uçuş ve tatil paketi karşılaştırma ve rezervasyon platformu.`
+        : `${brandName} hotel, flight and holiday booking platform.`,
+      sameAs: [
+        "https://www.linkedin.com/company/REPLACE-WITH-OFFICIAL-LINKEDIN-HANDLE",
+        "https://www.instagram.com/REPLACE-WITH-OFFICIAL-INSTAGRAM-HANDLE",
+      ],
+      makesOffer: {
+        "@type": "Offer",
+        priceCurrency: "REPLACE-WITH-ISO-CURRENCY (e.g. TRY or EUR)",
+        availability: "https://schema.org/InStock",
+        url: origin,
+      },
+    };
+  } else if (report.vertical === "airline") {
+    schemaTitle = { tr: "Airline + Flight JSON-LD", en: "Airline + Flight JSON-LD" };
+    schemaObject = {
+      "@context": "https://schema.org",
+      "@type": "Airline",
+      name: brandName,
+      url: origin,
+      iataCode: "REPLACE-WITH-2-LETTER-IATA-CODE",
+      sameAs: ["https://www.linkedin.com/company/REPLACE-WITH-OFFICIAL-LINKEDIN-HANDLE"],
+      boardingPolicy: "https://schema.org/GroupBoardingPolicy",
+    };
+  } else if (report.vertical === "travel-tech") {
+    schemaTitle = {
+      tr: "SoftwareApplication + Organization JSON-LD",
+      en: "SoftwareApplication + Organization JSON-LD",
+    };
+    schemaObject = {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      name: brandName,
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      url: origin,
+      offers: {
+        "@type": "Offer",
+        price: "REPLACE-WITH-PUBLISHED-PRICE-OR-REMOVE",
+        priceCurrency: "REPLACE-WITH-ISO-CURRENCY (e.g. USD or EUR)",
+      },
+      publisher: {
+        "@type": "Organization",
+        name: brandName,
+        url: origin,
+        sameAs: ["https://www.linkedin.com/company/REPLACE-WITH-OFFICIAL-LINKEDIN-HANDLE"],
+      },
+    };
+  } else {
+    schemaTitle = {
+      tr: "Hotel + Address + Entity JSON-LD",
+      en: "Hotel + Address + Entity JSON-LD",
+    };
+    schemaObject = {
+      "@context": "https://schema.org",
+      "@type": "Hotel",
+      name: brandName,
+      url: origin,
+      priceRange: "REPLACE-WITH-PRICE-RANGE (e.g. $$ or $$$)",
+      checkinTime: "REPLACE-WITH-CHECKIN-TIME (e.g. 14:00)",
+      checkoutTime: "REPLACE-WITH-CHECKOUT-TIME (e.g. 12:00)",
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "REPLACE-WITH-STREET-ADDRESS",
+        addressLocality: "REPLACE-WITH-CITY",
+        addressCountry: "REPLACE-WITH-ISO2-COUNTRY (e.g. TR)",
+      },
+      geo: {
+        "@type": "GeoCoordinates",
+        latitude: "REPLACE-WITH-LATITUDE",
+        longitude: "REPLACE-WITH-LONGITUDE",
+      },
+      sameAs: [
+        "https://www.instagram.com/REPLACE-WITH-OFFICIAL-INSTAGRAM-HANDLE",
+        "https://www.linkedin.com/company/REPLACE-WITH-OFFICIAL-LINKEDIN-HANDLE",
+      ],
+    };
+  }
+
+  const googleRichResultNote = tr
+    ? `<!-- Not: Tüm REPLACE-WITH-* yer tutucularını gerçek, doğrulanmış tesis verilerinizle değiştirin. AggregateRating bloğu uydurma puan yayınlanmaması için varsayılan şablona eklenmemiştir; yalnızca doğrulanmış gerçek misafir yorumlarına sahipseniz ekleyin (Google kendi sitenizdeki self-serving Hotel/Organization yıldızlarını SERP rich result olarak göstermez). -->\n`
+    : `<!-- Note: Replace every REPLACE-WITH-* placeholder with verified property data before publishing. AggregateRating is intentionally omitted to avoid fabricated ratings; add it only when backed by verified real guest reviews (note that under Google's self-serving review policy, Hotel/Organization stars do not render as SERP rich results). -->\n`;
+  const jsonLd = `${googleRichResultNote}<script type="application/ld+json">\n${JSON.stringify(schemaObject, null, 2)}\n</script>`;
+
+  const robotsTxt = [
+    `# ${tr ? "Canlı AI arama botlarına açık erişim (ChatGPT, Perplexity, Claude Search)" : "Allow live AI search crawlers (ChatGPT, Perplexity, Claude Search)"}`,
+    "User-agent: OAI-SearchBot",
+    "Allow: /",
+    "",
+    "User-agent: ChatGPT-User",
+    "Allow: /",
+    "",
+    "User-agent: PerplexityBot",
+    "Allow: /",
+    "",
+    "User-agent: Claude-SearchBot",
+    "Allow: /",
+    "",
+    `# ${tr ? "İsteğe bağlı: Eğitim botlarını (GPTBot/ClaudeBot) ayrı yönetebilirsiniz" : "Optional: Manage training bots separately without hurting AI search"}`,
+    "# User-agent: GPTBot",
+    "# Disallow: /",
+    "",
+    "User-agent: *",
+    "Allow: /",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+  ].join("\n");
+
+  const llmsTxt = [
+    `# ${brandName}`,
+    "",
+    `> ${
+      tr
+        ? `${brandName} (${host}) için yapay zeka arama ve ajan keşif özeti. (Not: /llms.txt henüz resmî standart olmayan, gelişmekte olan bir topluluk önerisidir.)`
+        : `AI search and agent discovery directory for ${brandName} (${host}). (Note: /llms.txt is an emerging community proposal, not a formal web standard.)`
+    }`,
+    "",
+    `## ${tr ? "Temel Sayfalar" : "Core Pages"}`,
+    `- [${tr ? "Ana Sayfa" : "Homepage"}](${origin}/)`,
+    report.vertical === "hotel"
+      ? `- [${tr ? "Odalar ve Fiyatlar" : "Rooms & Rates"}](${origin}/rooms)`
+      : report.vertical === "ota"
+        ? `- [${tr ? "Destinasyonlar ve Kampanyalar" : "Destinations & Deals"}](${origin}/destinations)`
+        : report.vertical === "airline"
+          ? `- [${tr ? "Uçuş Rotaları ve Bagaj Politikası" : "Routes & Baggage Policy"}](${origin}/routes)`
+          : `- [${tr ? "Ürün ve API Dokümantasyonu" : "Product & API Docs"}](${origin}/docs)`,
+    `- [${tr ? "İptal Politikası ve SSS" : "Cancellation Policy & FAQ"}](${origin}/faq)`,
+    `- [${tr ? "İletişim" : "Contact"}](${origin}/contact)`,
+  ].join("\n");
+
+  const failedChecks = report.categories.flatMap((cat) =>
+    cat.checks
+      .filter((c) => (c.status === "fail" || c.status === "warn") && c.fix)
+      .map((c) => ({
+        cat: cat.shortLabel[locale],
+        status: c.status.toUpperCase(),
+        title: c.title[locale],
+        evidence: c.evidence[locale],
+        fix: c.fix![locale],
+      })),
+  );
+
+  const agentPrompt = [
+    tr
+      ? `# Görev: ${host} için AI Arama (GEO/AEO) Hazırlık Düzeltmeleri`
+      : `# Task: AI Search (GEO/AEO) Readiness Fixes for ${host}`,
+    "",
+    `- URL: ${report.finalUrl}`,
+    `- ${tr ? "Dikey Profil" : "Vertical"}: ${report.vertical}`,
+    `- ${tr ? "Mevcut AI Arama Skoru" : "Current AI Search Score"}: ${report.searchReadinessScore}/100 → ${tr ? "Tahmini Potansiyel" : "Estimated Potential"}: ${report.potentialScore}/100`,
+    `- ${tr ? "Agentic Hazırlık (Bonus)" : "Agentic Readiness (Bonus)"}: ${report.agenticReadinessScore}/100`,
+    "",
+    `## ${tr ? "Düzeltilecek Öncelikli Sorunlar" : "Priority Issues to Fix"}`,
+    ...(failedChecks.length > 0
+      ? failedChecks
+          .slice(0, 8)
+          .map(
+            (item, idx) =>
+              `${idx + 1}. [${item.status} · ${item.cat}] ${item.title}\n   - ${tr ? "Kanıt" : "Evidence"}: ${item.evidence}\n   - ${tr ? "Aksiyon" : "Action"}: ${item.fix}`,
+          )
+      : [
+          tr
+            ? "Temel kontroller geçiyor; /llms.txt, Content-Signal ve MCP agent keşif katmanını güçlendirin."
+            : "Core checks are passing; strengthen /llms.txt, Content-Signal and MCP agent discovery.",
+        ]),
+    "",
+    `## ${tr ? "Kabul Kriterleri" : "Acceptance Criteria"}`,
+    tr
+      ? "- İlk HTML yanıtında (JS olmadan) geçerli JSON-LD ve ana sayfa kopyası render edilmeli."
+      : "- Initial SSR HTML must include valid JSON-LD and primary copy without requiring client-side JS.",
+    tr
+      ? "- /robots.txt içinde OAI-SearchBot, ChatGPT-User, PerplexityBot ve Claude-SearchBot için Allow: / bulunmalı."
+      : "- /robots.txt must explicitly allow OAI-SearchBot, ChatGPT-User, PerplexityBot and Claude-SearchBot.",
+    tr
+      ? "- Değişiklik sonrası https://metasearch.com.tr/tr/tools/travel-ai-readiness-checker ile yeniden doğrulama yapılmalı."
+      : "- Re-verify after deployment via https://metasearch.com.tr/en/tools/travel-ai-readiness-checker.",
+  ].join("\n");
+
+  return {
+    schemaTitle,
+    jsonLd,
+    robotsTxt,
+    llmsTxt,
+    agentPrompt,
   };
 }
 
@@ -1464,13 +2237,22 @@ export function formatAiReadinessMarkdown(report: AiReadinessReport, locale: "tr
     `# ${tr ? "Seyahat AI / GEO-AEO Hazırlık Raporu" : "Travel AI / GEO-AEO Readiness Report"} — ${report.targetHost}`,
     "",
     `- **URL:** ${report.finalUrl}`,
-    `- **${tr ? "Genel Skor" : "Overall Score"}:** ${report.overallScore}/100 (${report.grade} — ${report.tier.label[locale]})`,
+    `- **${tr ? "Dikey Profil" : "Vertical"}:** ${report.vertical}`,
+    `- **${tr ? "AI Arama Hazırlığı (Ana Skor)" : "AI Search Readiness (Main Score)"}:** ${report.searchReadinessScore}/100 (${report.grade} — ${report.tier.label[locale]})`,
+    `- **${tr ? "İlk 3 Düzeltmeyle Potansiyel" : "Potential After Top 3 Fixes"}:** ${report.potentialScore}/100`,
+    `- **${tr ? "Agentic Hazırlık (Bonus)" : "Agentic Readiness (Bonus)"}:** ${report.agenticReadinessScore}/100`,
+    `- **${tr ? "İş Etkisi Özeti" : "Business Impact"}:** ${report.businessImpact[locale]}`,
     `- **${tr ? "Mod" : "Mode"}:** ${report.mode === "live" ? (tr ? "Canlı URL taraması" : "Live URL scan") : tr ? "HTML analizi" : "HTML analysis"}`,
     report.httpStatus !== null
       ? `- **HTTP:** ${report.httpStatus}${report.ttfbMs !== null ? ` · ${report.ttfbMs} ms` : ""}`
       : null,
     `- **${tr ? "İlk HTML Kelime Sayısı" : "Initial HTML Words"}:** ${report.wordCount}`,
     `- **JSON-LD @type:** ${report.detectedSchemas.length ? report.detectedSchemas.join(", ") : tr ? "Yok" : "None"}`,
+    "",
+    `## ${tr ? "AI Platform Erişimi" : "AI Platform Access"}`,
+    ...report.platformAccess.map(
+      (p) => `- **${p.name} (${p.signal}):** ${p.state.toUpperCase()} — ${p.detail[locale]}`,
+    ),
     "",
     `## ${tr ? "Kategori Skorları" : "Category Scores"}`,
     ...report.categories.map(
@@ -1494,4 +2276,73 @@ export function formatAiReadinessMarkdown(report: AiReadinessReport, locale: "tr
   );
 
   return lines.join("\n");
+}
+
+export function formatAiReadinessSarif(
+  report: AiReadinessReport,
+  locale: "tr" | "en" = "en",
+  driverVersion = "0.2.0",
+): Record<string, unknown> {
+  const sarifLevel = (status: AiReadinessCheck["status"]) =>
+    status === "fail" ? "error" : status === "warn" ? "warning" : "note";
+  const allChecks = report.categories.flatMap((cat) => cat.checks.map((check) => ({ cat, check })));
+  const rules = allChecks.map(({ cat, check }) => ({
+    id: `ai-readiness/${check.id}`,
+    name: check.title[locale],
+    shortDescription: { text: check.title[locale] },
+    helpUri: `https://metasearch.com.tr/${locale}/tools/travel-ai-readiness-checker#${check.id}`,
+    properties: {
+      category: cat.id,
+      weight: cat.weight,
+    },
+    defaultConfiguration: { level: cat.weight === 0 ? "note" : "warning" },
+  }));
+  const targetUrl = report.finalUrl || report.url;
+  const safeHost = (report.targetHost || "target").replace(/[^a-z0-9.-]/gi, "_");
+  const artifactUri = `${safeHost}.html`;
+  const results = allChecks
+    .filter(({ check }) => check.status === "fail" || check.status === "warn")
+    .map(({ cat, check }) => ({
+      ruleId: `ai-readiness/${check.id}`,
+      level: cat.weight === 0 ? "note" : sarifLevel(check.status),
+      message: {
+        text: check.fix
+          ? `${check.evidence[locale]} Remediation: ${check.fix[locale]}`
+          : check.evidence[locale],
+      },
+      properties: {
+        targetUrl,
+        category: cat.id,
+        weight: cat.weight,
+      },
+      partialFingerprints: {
+        primaryLocationLineHash: `ai-readiness:${check.id}:${report.targetHost || artifactUri}`,
+      },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: artifactUri },
+            region: { startLine: 1 },
+          },
+        },
+      ],
+    }));
+
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "@metasearch/ai-readiness",
+            version: driverVersion,
+            informationUri: "https://metasearch.com.tr/en/tools/travel-ai-readiness-checker",
+            rules,
+          },
+        },
+        results,
+      },
+    ],
+  };
 }
